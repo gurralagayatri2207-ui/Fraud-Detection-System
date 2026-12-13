@@ -1,14 +1,20 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useApi, type Overview as OverviewData } from "../api";
 import { BarSeries, SERIES } from "../components/charts";
 import { Async, Card, EmptyState, PageHeader, RiskBadge, Stat, fmt, td, th } from "../components/ui";
 
 export default function Overview() {
-  const overview = useApi<OverviewData>("/overview", 5000);
+  const [source, setSource] = useState("replay");
+  const overview = useApi<OverviewData>(`/overview?source=${source}`, 5000);
   return (
     <>
-      <PageHeader title="Overview" requirement="FR-06">
-        Live totals from the replay of held-out transactions. Scores are predictions; only analyst-labeled cases
+      <PageHeader title="Overview" requirement="FR-06" actions={
+        <select aria-label="Transaction source" value={source} className="rounded border bg-white p-2 text-sm"
+                onChange={e => setSource(e.target.value)}>
+          <option value="replay">Replay</option><option value="api">API predictions</option>
+        </select>}>
+        Live totals for the selected source. Only analyst-labeled cases
         count as confirmed outcomes.
       </PageHeader>
       <Async result={overview}>{(data) => <OverviewBody data={data} />}</Async>
@@ -19,16 +25,19 @@ export default function Overview() {
 function OverviewBody({ data }: { data: OverviewData }) {
   const d = data.definitions;
   if (data.processed.count === 0) {
-    return <Card><EmptyState title="No transactions processed yet">Start the replay on the Replay & Simulator page.</EmptyState></Card>;
+    return <Card><EmptyState title="No transactions processed yet">{data.source === "api" ? "Submit a transaction to /api/predict." : "Start the replay on the Replay & Simulator page."}</EmptyState></Card>;
   }
   const { outcomes } = data;
   return (
     <div className="space-y-6">
+      {data.card_modulus && data.card_modulus > 1 && <p className="rounded bg-amber-50 p-3 text-sm text-amber-900">
+        The active model was trained on one of {data.card_modulus} card hash buckets.
+      </p>}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <Stat label="Processed transactions" value={fmt.int.format(data.processed.count)}
               note={`${fmt.compactMoney.format(data.processed.value)} value · ${fmt.int.format(data.processed.queued)} queued`} />
         <Stat label="Flagged (opened a case)" value={fmt.int.format(data.flagged.count)}
-              note={`${fmt.pct(data.flagged.rate, 2)} of processed · threshold ${fmt.score(data.threshold)}`} />
+              note={`${fmt.pct(data.flagged.rate, 2)} of processed · current threshold ${fmt.score(data.threshold)}`} />
         <Stat label="High risk" value={fmt.int.format(data.high_risk.count)} note="Subset of flagged" />
         <Stat label="Potential fraud value" value={fmt.money.format(data.potential_fraud_value)} note="Flagged amounts (predicted)" />
         <Stat label="Confirmed fraud" value={fmt.int.format(outcomes.confirmed.fraud)}
@@ -42,18 +51,18 @@ function OverviewBody({ data }: { data: OverviewData }) {
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card title="Processed transactions per event hour"
-              subtitle={`Replay event time ${data.processed.event_window.start ?? ""} to ${data.processed.event_window.end ?? ""}`}>
+              subtitle={`Event time ${data.processed.event_window.start ?? ""} to ${data.processed.event_window.end ?? ""}`}>
           <BarSeries data={data.timeline} x="hour" y="processed" name="Processed" xLabel="Event hour"
                      format={(v) => fmt.int.format(v)} height={200} />
         </Card>
-        <Card title="Flagged transactions per event hour" subtitle="Model predictions at the deployed threshold">
+        <Card title="Flagged transactions per event hour" subtitle="Model predictions at scoring time">
           <BarSeries data={data.timeline} x="hour" y="flagged" name="Flagged" xLabel="Event hour"
                      format={(v) => fmt.int.format(v)} height={200} color={SERIES[1]} />
         </Card>
       </div>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        <Card title="Risk distribution" subtitle="Processed replay transactions by risk level">
+        <Card title="Risk distribution" subtitle="Processed transactions by risk level">
           <ul className="space-y-2 text-sm">
             {(["low", "medium", "elevated", "high"] as const).map((level) => {
               const count = data.risk_distribution[level];

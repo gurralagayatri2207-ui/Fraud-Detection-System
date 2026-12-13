@@ -1,0 +1,28 @@
+services:
+  api:
+    build:
+      context: .
+      target: api
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - ./Fraud_Detection_System-dev/backend/data:/srv/backend/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/auth/status', timeout=5).close()"]
+      interval: 10s
+      timeout: 15s
+      start_period: 3m
+      retries: 6
+    environment:
+      FRAUDSHIELD_ENV: ${FRAUDSHIELD_ENV:-development}
+      FRAUDSHIELD_COOKIE_SECURE: ${FRAUDSHIELD_COOKIE_SECURE:-false}
+      FRAUDSHIELD_CORS_ORIGINS: ${FRAUDSHIELD_CORS_ORIGINS:-http://localhost:5173}
+  web:
+    build:
+      context: .
+      target: web
+    ports:
+      - "127.0.0.1:5173:80"
+    depends_on:
+      api:
+        condition: service_healthy

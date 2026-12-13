@@ -1,5 +1,7 @@
 """FR-06: overview metrics with explicit definitions and denominators."""
 
+from typing import Literal
+
 import numpy as np
 from fastapi import APIRouter
 
@@ -9,47 +11,47 @@ router = APIRouter(tags=["overview"])
 MIN_REVIEWED = 20
 
 DEFINITIONS = {
-    "processed": "Replayed transactions scored by the model so far.",
+    "processed": "Transactions from the selected source scored by the model so far.",
     "flagged": "Processed transactions with score at or above the model threshold. Each opens a case.",
     "high_risk": "Processed transactions with score at or above the high-risk cutoff.",
     "potential_fraud_value": "Sum of amounts of flagged transactions (predicted, not confirmed).",
     "alert_precision": "Cases labeled fraud divided by cases reviewed. Shown once at least "
                        f"{MIN_REVIEWED} cases are reviewed.",
     "review_coverage": "Reviewed cases divided by all cases.",
-    "latency": "Time to build features and score one transaction in the replay consumer.",
+    "latency": "Time to build features and score one transaction.",
 }
 
 
 @router.get("/overview")
-def overview(db: Db, model: Model) -> dict:
+def overview(db: Db, model: Model, source: Literal['replay', 'api'] = 'replay') -> dict:
     totals = db.execute(
         """SELECT COUNT(*) AS processed, COALESCE(SUM(amount), 0) AS processed_value,
                   COALESCE(SUM(status = 'flagged'), 0) AS flagged,
                   COALESCE(SUM(CASE WHEN status = 'flagged' THEN amount END), 0) AS flagged_value,
                   COALESCE(SUM(risk_level = 'high'), 0) AS high_risk,
                   MIN(event_time) AS first_event, MAX(event_time) AS last_event
-           FROM transactions WHERE processed_at IS NOT NULL AND source = 'replay'"""
+           FROM transactions WHERE processed_at IS NOT NULL AND source = ?""", (source,)
     ).fetchone()
     queued = db.execute(
-        "SELECT COUNT(*) FROM transactions WHERE processed_at IS NULL AND source = 'replay'").fetchone()[0]
+        "SELECT COUNT(*) FROM transactions WHERE processed_at IS NULL AND source = ?", (source,)).fetchone()[0]
     simulated = db.execute("SELECT COUNT(*) FROM transactions WHERE source = 'simulated'").fetchone()[0]
     risk = {row[0]: row[1] for row in db.execute(
-        "SELECT risk_level, COUNT(*) FROM transactions WHERE processed_at IS NOT NULL AND source = 'replay' "
-        "GROUP BY risk_level")}
+        "SELECT risk_level, COUNT(*) FROM transactions WHERE processed_at IS NOT NULL AND source = ? "
+        "GROUP BY risk_level", (source,))}
     cases = {row[0] or "unreviewed": row[1] for row in db.execute(
-        "SELECT disposition, COUNT(*) FROM cases GROUP BY disposition")}
+        "SELECT disposition, COUNT(*) FROM cases c JOIN transactions t ON t.id=c.transaction_id WHERE t.source=? GROUP BY disposition", (source,))}
     latencies = np.array([row[0] for row in db.execute(
-        "SELECT latency_ms FROM transactions WHERE processed_at IS NOT NULL AND latency_ms IS NOT NULL "
-        "ORDER BY processed_at DESC LIMIT 5000")], dtype=float)
+        "SELECT latency_ms FROM transactions WHERE processed_at IS NOT NULL AND source = ? AND latency_ms IS NOT NULL "
+        "ORDER BY processed_at DESC LIMIT 5000", (source,))], dtype=float)
     timeline = [dict(row) for row in db.execute(
         """SELECT substr(event_time, 1, 13) || ':00' AS hour, COUNT(*) AS processed,
                   SUM(status = 'flagged') AS flagged
-           FROM transactions WHERE processed_at IS NOT NULL AND source = 'replay'
-           GROUP BY 1 ORDER BY 1 DESC LIMIT 48""")][::-1]
+           FROM transactions WHERE processed_at IS NOT NULL AND source = ?
+           GROUP BY 1 ORDER BY 1 DESC LIMIT 48""", (source,))][::-1]
     recent_alerts = [dict(row) for row in db.execute(
         """SELECT t.id, t.event_time, t.merchant, t.category, t.amount, t.score, t.risk_level, c.id AS case_id
            FROM transactions t JOIN cases c ON c.transaction_id = t.id
-           ORDER BY t.processed_at DESC, t.id DESC LIMIT 8""")]
+           WHERE t.source = ? ORDER BY t.processed_at DESC, t.id DESC LIMIT 8""", (source,))]
 
     fraud, legitimate = cases.get("fraud", 0), cases.get("legitimate", 0)
     reviewed = fraud + legitimate
@@ -79,5 +81,6 @@ def overview(db: Db, model: Model) -> dict:
         },
         "timeline": timeline,
         "recent_alerts": recent_alerts,
-        "definitions": DEFINITIONS,
+        "definitions": DEFINITIONS, "source": source,
+        "card_modulus": model.meta.get("card_modulus", 1) if model else None,
     }

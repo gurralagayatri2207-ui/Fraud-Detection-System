@@ -11,6 +11,8 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
+from app.config import get_settings
 from time import perf_counter
 
 import lightgbm as lgb
@@ -31,9 +33,9 @@ from ml.preprocessing.load import load_transactions
 
 BACKEND_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = BACKEND_ROOT.parent / "configs" / "training.json"
-DEFAULT_ARCHIVE = BACKEND_ROOT / "data" / "raw" / "fraud-detection.zip"
-MODELS_DIR = BACKEND_ROOT / "data" / "models"
-REPORTS_DIR = BACKEND_ROOT / "data" / "reports"
+DEFAULT_ARCHIVE = get_settings().archive_path
+MODELS_DIR = get_settings().models_dir
+REPORTS_DIR = get_settings().reports_dir
 
 
 def log(message: str) -> None:
@@ -44,7 +46,7 @@ def lightgbm_params(seed: int, weighted: bool) -> dict:
     return {
         "objective": "binary", "learning_rate": 0.05, "num_leaves": 63, "min_child_samples": 50,
         "feature_fraction": 0.8, "bagging_fraction": 0.8, "bagging_freq": 1, "seed": seed,
-        "verbose": -1, "is_unbalance": weighted,
+        "deterministic": True, "force_col_wise": True, "num_threads": 4, "verbose": -1, "is_unbalance": weighted,
     }
 
 
@@ -57,10 +59,10 @@ def candidate_models(seed: int):
             return lambda data: model.predict_proba(data)[:, 1]
         return fit
 
-    def lightgbm_fit(weighted):
+    def lightgbm_fit(weighted, leaves=63):
         def fit(x, y, x_val, y_val):
             booster = lgb.train(
-                lightgbm_params(seed, weighted), lgb.Dataset(x, y), num_boost_round=1500,
+                dict(lightgbm_params(seed, weighted), num_leaves=leaves), lgb.Dataset(x, y), num_boost_round=1500,
                 valid_sets=[lgb.Dataset(x_val, y_val)],
                 callbacks=[lgb.early_stopping(50, verbose=False)],
             )
@@ -88,6 +90,7 @@ def candidate_models(seed: int):
                                             class_weight="balanced_subsample", n_jobs=-1, random_state=seed))),
         ("LightGBM", "boosting", "63 leaves, learning rate 0.05, early stopping on validation.", lightgbm_fit(False)),
         ("LightGBM (class-weighted)", "boosting", "As LightGBM with is_unbalance=true.", lightgbm_fit(True)),
+        ("LightGBM (compact)", "boosting", "31 leaves, validation early stopping.", lightgbm_fit(False, 31)),
         ("Isolation Forest (unsupervised)", "anomaly", "200 trees on a 200k training sample; labels unused.",
          isolation_fit),
     ]
@@ -108,9 +111,21 @@ def latency(booster: lgb.Booster, matrix: np.ndarray, repeats: int = 1000) -> di
     }
 
 
-def run(archive: Path = DEFAULT_ARCHIVE) -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray]:
+def check_split(data, masks):
+    previous = None
+    for name in ("train", "validation", "test"):
+        times = data.loc[masks[name], "ts"]
+        if data.loc[masks[name], "is_fraud"].nunique() != 2:
+            raise ValueError(f"{name} must contain both classes")
+        if previous is not None and previous >= times.min():
+            raise ValueError("Overlapping chronological partitions")
+        previous = times.max()
+
+
+def run(archive: Path = DEFAULT_ARCHIVE, card_modulus: int = 1) -> tuple[pd.DataFrame, pd.DataFrame, np.ndarray]:
     """Train and write all artifacts. Returns (data, raw features, partition) for the replay loader."""
     config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+    config["card_modulus"] = card_modulus
     seed = config["random_seed"]
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     REPORTS_DIR.mkdir(parents=True, exist_ok=True)
@@ -118,7 +133,7 @@ def run(archive: Path = DEFAULT_ARCHIVE) -> tuple[pd.DataFrame, pd.DataFrame, np
     log("Loading original archive")
     with archive.open("rb") as file:
         archive_sha256 = file_digest(file, "sha256").hexdigest()
-    data = load_transactions(archive)
+    data = load_transactions(archive, card_modulus)
     log(f"Loaded {len(data):,} transactions; computing point-in-time features")
     raw = compute_raw_features(data)
 
@@ -126,6 +141,7 @@ def run(archive: Path = DEFAULT_ARCHIVE) -> tuple[pd.DataFrame, pd.DataFrame, np
     partition = np.where(data["source_file"] != "train_file", "test",
                          np.where(data["ts"] < validation_start, "train", "validation"))
     masks = {name: partition == name for name in ("train", "validation", "test")}
+    check_split(data, masks)
     spec = build_spec(raw[masks["train"]])
     names = feature_names(spec)
     matrix = transform(raw, spec)
@@ -168,14 +184,26 @@ def run(archive: Path = DEFAULT_ARCHIVE) -> tuple[pd.DataFrame, pd.DataFrame, np
     log(f"  test PR-AUC={test_metrics['pr_auc']:.4f} recall={test_metrics['recall']:.3f} "
         f"precision={test_metrics['precision']:.3f}")
 
+    operating_points = []
+    for cutoff in sorted({threshold, 0.5, max(config["high_risk_score"], threshold)}):
+        point = evaluate(test_scores, y_test, amt_test, cutoff, *costs)
+        operating_points.append({k: point[k] for k in ("threshold", "alerts", "precision", "recall", "f1")})
+    errors = []
+    categories = raw.loc[masks["test"], "category"].to_numpy()
+    for category in sorted(set(categories)):
+        subset = categories == category
+        fp = subset & (test_scores >= threshold) & (y_test == 0)
+        fn = subset & (test_scores < threshold) & (y_test == 1)
+        errors.append({"category": category, "rows": int(subset.sum()), "fp": int(fp.sum()),
+                       "fn": int(fn.sum()), "missed_amount": float(amt_test[fn].sum())})
+
     sample = np.random.default_rng(seed).choice(len(x_val), size=min(20_000, len(x_val)), replace=False)
     contributions = booster.predict(x_val[sample], pred_contrib=True)[:, :-1]
     shap_importance, gain_importance = {}, {}
-    for name, mean_abs, gain in zip(names, np.abs(contributions).mean(axis=0),
-                                    booster.feature_importance("gain")):
-        group = group_name(name)
-        shap_importance[group] = shap_importance.get(group, 0.0) + float(mean_abs)
-        gain_importance[group] = gain_importance.get(group, 0.0) + float(gain)
+    for group in dict.fromkeys(map(group_name, names)):
+        indices = [i for i, name in enumerate(names) if group_name(name) == group]
+        shap_importance[group] = float(np.abs(contributions[:, indices].sum(axis=1)).mean())
+        gain_importance[group] = float(booster.feature_importance("gain")[indices].sum())
     total_gain = sum(gain_importance.values()) or 1.0
     importance = sorted(
         ({"feature": k, "label": LABELS.get(k, k), "mean_abs_shap": round(v, 5),
@@ -183,9 +211,12 @@ def run(archive: Path = DEFAULT_ARCHIVE) -> tuple[pd.DataFrame, pd.DataFrame, np
         key=lambda item: -item["mean_abs_shap"])
 
     trained_at = datetime.now(timezone.utc)
-    version = f"lgbm-{trained_at:%Y%m%d-%H%M%S}"
+    version = f"lgbm-{trained_at:%Y%m%d-%H%M%S-%f}"
     booster.save_model(str(MODELS_DIR / "model.txt"), num_iteration=booster.best_iteration)
+    with (MODELS_DIR / "model.txt").open("rb") as file:
+        model_hash = file_digest(file, "sha256").hexdigest()
     meta = {
+        "model_sha256": model_hash, "card_modulus": card_modulus,
         "version": version, "model": selected["name"], "trained_at": trained_at.isoformat(timespec="seconds"),
         "threshold": threshold,
         "high_risk_score": max(config["high_risk_score"], threshold),
@@ -197,6 +228,7 @@ def run(archive: Path = DEFAULT_ARCHIVE) -> tuple[pd.DataFrame, pd.DataFrame, np
 
     val_raw = raw[masks["validation"]]
     drift_reference = {
+        "version": version,
         "window": f"Validation partition {windows['validation']['start']} to {windows['validation']['end']}",
         "features": {f: reference_bins(val_raw[f].to_numpy(float)) for f in DRIFT_FEATURES},
         "score": reference_bins(predict(x_val)),
@@ -204,6 +236,8 @@ def run(archive: Path = DEFAULT_ARCHIVE) -> tuple[pd.DataFrame, pd.DataFrame, np
     (MODELS_DIR / "drift_reference.json").write_text(json.dumps(drift_reference), encoding="utf-8")
 
     report = {
+        "config": config, "archive_sha256": archive_sha256, "shap_rows": len(sample),
+        "parameters": booster.params, "best_iteration": booster.best_iteration,
         "version": version, "trained_at": meta["trained_at"], "selected_model": selected["name"],
         "best_validation_model": best_overall["name"],
         "selection_rule": "Highest validation PR-AUC among models with exact TreeSHAP explanations (LightGBM variants).",
@@ -211,13 +245,19 @@ def run(archive: Path = DEFAULT_ARCHIVE) -> tuple[pd.DataFrame, pd.DataFrame, np
         "threshold_rule": (f"Minimizes ${costs[0]:g} per investigated alert + {costs[1]:g} x missed fraud amount "
                            "on the validation partition."),
         "partitions": windows, "features": names, "comparison": comparison,
-        "test": {**test_metrics, **curves(test_scores, y_test)},
+        "test": {**test_metrics, "operating_points": operating_points, "errors": errors, **curves(test_scores, y_test)},
         "feature_importance": importance,
         "latency": latency(booster, x_test),
         "not_compared": ["XGBoost (not installed; LightGBM covers gradient boosting)",
                          "Train-only resampling (class weights compared instead)"],
     }
     (REPORTS_DIR / "model_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+    snapshot = MODELS_DIR / "versions" / version
+    snapshot.mkdir(parents=True)
+    for artifact in ("model.txt", "model.json", "drift_reference.json"):
+        shutil.copyfile(MODELS_DIR / artifact, snapshot / artifact)
+    shutil.copyfile(REPORTS_DIR / "model_report.json", snapshot / "model_report.json")
 
     train_file = data["source_file"] == "train_file"
     analytics = build_analytics(data[train_file], raw[train_file])

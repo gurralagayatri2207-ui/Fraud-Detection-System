@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useApi, type Monitoring as MonitoringData } from "../api";
 import { Async, Card, EmptyState, PageHeader, Stat, fmt, td, th } from "../components/ui";
 
@@ -8,11 +9,12 @@ const DRIFT = {
 };
 
 export default function Monitoring() {
-  const monitoring = useApi<MonitoringData>("/monitoring", 15000);
+  const [source, setSource] = useState("replay");
+  const monitoring = useApi<MonitoringData>(`/monitoring?source=${source}`, 15000);
   return (
     <>
-      <PageHeader title="Monitoring" requirement="FR-10">
-        Input and score drift of replayed traffic against the validation window, confirmed-label performance
+      <PageHeader title="Monitoring" requirement="FR-10" actions={<select aria-label="Traffic" value={source} onChange={e => setSource(e.target.value)} className="rounded border bg-white p-2 text-sm"><option value="replay">Replay</option><option value="api">API predictions</option></select>}>
+        Input and score drift of the active model’s traffic against the validation window, confirmed-label performance
         (reported separately), and the experiment log.
       </PageHeader>
       <Async result={monitoring}>{(data) => <Body data={data} />}</Async>
@@ -44,7 +46,7 @@ function Body({ data }: { data: MonitoringData }) {
             <p className="mt-2 text-xs text-slate-500">{data.drift_method}</p>
           </>
         ) : (
-          <EmptyState title="Not enough replayed transactions yet">
+          <EmptyState title={data.reference_available ? "Not enough transactions yet" : "Drift reference unavailable"}>
             Drift needs at least {data.min_drift_rows} scored transactions; {data.drift_rows} so far.
           </EmptyState>
         )}

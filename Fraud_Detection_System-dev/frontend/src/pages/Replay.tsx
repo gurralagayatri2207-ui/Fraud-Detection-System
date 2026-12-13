@@ -55,7 +55,7 @@ export default function Replay() {
                   <Button disabled={busy || s.remaining === 0} onClick={() => command({ action: "step", step_size: 1000 })}>
                     <FastForward className="size-4" aria-hidden /> Score next 1,000</Button>
                   {isAdmin && <Button variant="danger" disabled={busy} onClick={() => {
-                    if (confirm("Reset the replay? This deletes all scores, cases, notes, audit events, and simulated transactions.")) command({ action: "reset" });
+                    if (confirm("Reset the replay? This clears replay and simulator history, including their cases and notes. API predictions are retained.")) command({ action: "reset" });
                   }}><RotateCcw className="size-4" aria-hidden /> Reset</Button>}
                 </div>}
                 <label className="flex items-center gap-2 text-sm">Speed

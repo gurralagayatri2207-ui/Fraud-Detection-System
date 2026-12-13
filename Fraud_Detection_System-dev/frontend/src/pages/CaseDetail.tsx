@@ -76,7 +76,7 @@ function Workspace({ data, reload }: { data: CaseData; reload: () => void }) {
               ["Model", <span className="font-mono text-xs">{tx.model_version}</span>],
               ["Event time", tx.event_time], ["Category", tx.category], ["State", tx.state ?? "—"],
               ["Card (pseudonym)", <span className="font-mono text-xs">{tx.card_key ?? "—"}</span>],
-              ["Source", tx.source === "simulated" ? <SimulatedBadge /> : "Replay"],
+              ["Source", tx.source === "simulated" ? <SimulatedBadge /> : tx.source === "api" ? "API" : "Replay"],
               ["Transaction ID", <span className="break-all font-mono text-xs">{tx.trans_num}</span>],
             ] as [string, React.ReactNode][]).map(([label, value]) => (
               <div key={label} className="flex justify-between gap-3"><dt className="text-slate-500">{label}</dt><dd className="text-right">{value}</dd></div>

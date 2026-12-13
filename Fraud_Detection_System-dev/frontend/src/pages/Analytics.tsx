@@ -5,7 +5,7 @@ import { Async, Card, PageHeader, Stat, fmt } from "../components/ui";
 const rate = (v: number) => fmt.pct(v, 2);
 
 export default function Analytics() {
-  const analytics = useApi<AnalyticsData>("/analytics");
+  const analytics = useApi<AnalyticsData>("/analytics", 15000);
   return (
     <>
       <PageHeader title="Analytics" requirement="FR-09">

@@ -44,25 +44,23 @@ def compute_raw_features(data: pd.DataFrame) -> pd.DataFrame:
     raw["amt"] = data["amt"].astype(float)
     raw["category"] = data["category"].astype(str)
     raw["hour"] = data["ts"].dt.hour
-    raw["weekday"] = data["ts"].dt.weekday
+    raw["weekday"] = data["ts"].dt.day_of_week
     raw["age_years"] = (data["ts"] - data["dob"]).dt.days / 365.25
     raw["distance_km"] = haversine_km(data["lat"], data["long"], data["merch_lat"], data["merch_long"])
     raw["city_pop"] = data["city_pop"].astype(float)
     raw["gender"] = data["gender"].astype(str)
 
-    cards = data.groupby("cc_num", sort=False)
-    raw["secs_since_last"] = (data["ts"] - cards["ts"].shift()).dt.total_seconds()
-    prior_count = cards.cumcount()
-    prior_sum = cards["amt"].cumsum() - data["amt"]
-    raw["card_prior_count"] = prior_count
-    raw["card_mean_amt"] = (prior_sum / prior_count).where(prior_count > 0)
-
-    raw["count_24h"], raw["amt_sum_24h"] = _previous_24h(data)
+    if not data["ts"].is_monotonic_increasing:
+        raise ValueError("Expected chronological event order")
+    _card_history(data, raw)
     return raw
 
 
-def _previous_24h(data: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
-    """Count and spend per card in the window [t - 24h, t), excluding simultaneous events."""
+def _card_history(data: pd.DataFrame, raw: pd.DataFrame) -> None:
+    """Use the same exclusive upper bound for lifetime and 24-hour history."""
+    prior = np.zeros(len(data))
+    means = np.full(len(data), np.nan)
+    seconds = np.full(len(data), np.nan)
     count = np.zeros(len(data))
     total = np.zeros(len(data))
     times = data["ts"].to_numpy("datetime64[ns]").astype(np.int64)
@@ -75,7 +73,15 @@ def _previous_24h(data: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
         end = np.searchsorted(t, t, side="left")
         count[positions] = end - start
         total[positions] = cumulative[end] - cumulative[start]
-    return count, total
+        prior[positions] = end
+        seen = end > 0
+        means[positions[seen]] = cumulative[end[seen]] / end[seen]
+        seconds[positions[seen]] = (t[seen] - t[end[seen] - 1]) / 1e9
+    raw["card_prior_count"] = prior
+    raw["card_mean_amt"] = means
+    raw["secs_since_last"] = seconds
+    raw["count_24h"] = count
+    raw["amt_sum_24h"] = total
 
 
 def build_spec(train_raw: pd.DataFrame) -> dict:

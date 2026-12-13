@@ -3,6 +3,9 @@
 from collections.abc import Iterator
 from contextlib import closing
 import json
+import logging
+from threading import Lock
+from lightgbm.basic import LightGBMError
 from pathlib import Path
 import sqlite3
 from typing import Annotated
@@ -13,7 +16,8 @@ from app.config import Settings, get_settings
 from app.db import connect
 from ml.inference.scorer import Scorer
 
-_scorers: dict[tuple[Path, float], Scorer] = {}
+_lock = Lock()
+_scorers: dict[tuple[Path, int, int], Scorer] = {}
 NOT_BUILT = "No processed data yet. From backend/, run: uv run --locked python -m scripts.build_all"
 
 
@@ -21,13 +25,19 @@ def load_scorer(config: Settings) -> Scorer | None:
     """The deployed model, reloaded automatically when a new one is trained."""
     model_file = config.models_dir / "model.txt"
     try:
-        key = (config.models_dir, model_file.stat().st_mtime)
+        key = (config.models_dir, model_file.stat().st_mtime_ns, (config.models_dir / 'model.json').stat().st_mtime_ns)
     except OSError:
         return None
-    if key not in _scorers:
-        _scorers.clear()
-        _scorers[key] = Scorer(config.models_dir)
-    return _scorers[key]
+    with _lock:
+        if key not in _scorers:
+            try:
+                scorer = Scorer(config.models_dir)
+            except (OSError, KeyError, ValueError, TypeError, LightGBMError):
+                logging.exception("Could not load model artifacts")
+                return None
+            _scorers.clear()
+            _scorers[key] = scorer
+        return _scorers[key]
 
 
 def get_scorer(config: Annotated[Settings, Depends(get_settings)]) -> Scorer | None:

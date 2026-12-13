@@ -9,25 +9,33 @@ Rerunning replaces the database, including cases and notes.
 """
 
 from contextlib import closing
+import argparse
 import json
+from app.config import get_settings
 
 from app.db import connect
 from ml.inference.scorer import Scorer
-from ml.training.train import BACKEND_ROOT, CONFIG_PATH, DEFAULT_ARCHIVE, MODELS_DIR, log, run
+from ml.training.train import CONFIG_PATH, DEFAULT_ARCHIVE, MODELS_DIR, log, run
 from pipelines.consumers.scoring import process_pending
 from pipelines.producers.load_replay import build_replay_database
 
-DATABASE = BACKEND_ROOT / "data" / "processed" / "fraudshield.sqlite"
+DATABASE = get_settings().database_path
 
 
 def main() -> None:
     if not DEFAULT_ARCHIVE.is_file():
         raise SystemExit(f"Missing {DEFAULT_ARCHIVE}. Download the Kaggle ZIP first (see README).")
-    data, raw, partition = run(DEFAULT_ARCHIVE)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--card-modulus", type=int, default=1, help="Keep cards with hash modulo N equal to zero")
+    parser.add_argument("--replace", action="store_true", help="Replace existing replay data and cases")
+    args = parser.parse_args()
+    if DATABASE.exists() and not args.replace:
+        raise SystemExit("Back up the replay database and pass --replace to discard existing cases.")
+    data, raw, partition = run(DEFAULT_ARCHIVE, args.card_modulus)
     test = partition == "test"
     log("Loading replay database")
     rows = build_replay_database(DATABASE, data[test], raw[test])
-    log(f"Loaded {rows:,} held-out transactions into {DATABASE.relative_to(BACKEND_ROOT)}")
+    log(f"Loaded {rows:,} held-out transactions into {DATABASE}")
 
     warm = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))["warm_start_transactions"]
     scorer = Scorer(MODELS_DIR)

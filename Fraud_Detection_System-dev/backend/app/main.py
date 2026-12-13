@@ -1,6 +1,9 @@
 """FastAPI entry point: `python -m uvicorn app.main:app --reload` from backend/."""
 
 import asyncio
+import sqlite3
+from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import Depends, FastAPI
@@ -31,6 +34,18 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PATCH"],
     allow_headers=["Content-Type"],
 )
+
+@app.exception_handler(sqlite3.OperationalError)
+async def database_error(request, exc):
+    return JSONResponse(status_code=503, content={"detail": "Database unavailable. Retry later."})
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_input(request, exc):
+    # Do not echo credentials, transaction data or non-JSON numeric values.
+    errors = [{"loc": e["loc"], "msg": e["msg"], "type": e["type"]} for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": errors})
+
 
 # Public: sign-in and first-run setup. User management checks the admin role per endpoint.
 app.include_router(auth.router, prefix="/api")
