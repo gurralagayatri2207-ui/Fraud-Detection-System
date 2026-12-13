@@ -1,12 +1,14 @@
 # FraudShield
 
-FraudShield is a local-first portfolio project for scoring financial transactions, explaining fraud risk, and supporting analyst investigations. From the original Kaggle dataset it builds point-in-time features, compares seven models chronologically, deploys a LightGBM model with SHAP explanations, and replays the 555,719 held-out transactions through the scorer. The React analyst UI covers all nine required views (FR-06 to FR-12) with live data: overview metrics, a live feed, a case workspace, analytics, model reporting, drift monitoring, replay controls with a manual simulator, health, and settings.
+For Docker, prediction contracts, data sampling, migration and CI, see the [repository guide](../README.md). Run the commands below from this application directory unless otherwise stated.
+
+FraudShield is a local-first portfolio project for scoring financial transactions, explaining fraud risk, and supporting analyst investigations. From the original Kaggle dataset it builds point-in-time features, compares eight models chronologically, deploys a LightGBM model with SHAP explanations, and replays the 555,719 held-out transactions through the scorer. The React analyst UI covers all nine required views (FR-06 to FR-12) with live data: overview metrics, a live feed, a case workspace, analytics, model reporting, drift monitoring, replay controls with a manual simulator, health, and settings.
 
 ## Run the website
 
-You need two terminals, both opened at the repository root. Prerequisites: [uv](https://docs.astral.sh/uv/getting-started/installation/), [Node.js](https://nodejs.org/) 20.19 or newer, and the Kaggle ZIP at `backend/data/raw/fraud-detection.zip` (see [Validate the original dataset](#validate-the-original-dataset)).
+You need two terminals, both opened at `Fraud_Detection_System-dev/`. Prerequisites: [uv](https://docs.astral.sh/uv/getting-started/installation/), [Node.js](https://nodejs.org/) 20.19 or newer, and the Kaggle ZIP at `backend/data/raw/fraud-detection.zip` (see [Validate the original dataset](#validate-the-original-dataset)).
 
-**One-time data build** (about 12 minutes on a laptop CPU). It trains the model, writes reports to `backend/data/reports/` and the model to `backend/data/models/`, loads the replay database at `backend/data/processed/fraudshield.sqlite`, and scores the first 2,000 transactions. Rerunning it replaces the database, including cases and notes.
+**One-time data build** (about 12 minutes on a laptop CPU). It trains the model, writes reports to `backend/data/reports/` and the model to `backend/data/models/`, loads the replay database at `backend/data/processed/fraudshield.sqlite`, and scores the first 2,000 transactions. Rebuilding requires `--replace` and discards the database including API history, cases and notes. Back up first.
 
 ```sh
 cd backend
@@ -25,7 +27,7 @@ uv run --locked python -m uvicorn app.main:app --reload --port 8000
 
 ```sh
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
@@ -152,7 +154,7 @@ Install Git and uv. The current Python commands need no environment variables or
 | --- | --- |
 | `uv sync --locked` | Finds or downloads Python 3.12, creates `backend/.venv`, and installs dependencies from `uv.lock`. Fails if the manifest and lockfile disagree. |
 | `uv lock --check` | Checks that the lockfile matches the dependency declarations. |
-| `uv run --locked python -m pytest` | Runs the environment and dataset validation tests inside the project environment without manual activation. |
+| `uv run --locked python -m pytest` | Runs the environment, preprocessing, inference, drift, database, auth and API tests inside the project environment without manual activation. |
 | `uv run --locked python -c "import platform; print(platform.python_version(), platform.machine())"` | Prints the interpreter version and machine architecture. Expect Python 3.12 and arm64 on a native Apple Silicon setup. |
 
 On macOS, run `make setup`, `make test`, or `make check` from the repository root; the Makefile switches into `backend/` for you. When changing dependencies, update and review both `backend/pyproject.toml` and `backend/uv.lock`. [uv locking and syncing](https://docs.astral.sh/uv/concepts/projects/sync/)
@@ -201,11 +203,11 @@ uv run --locked python -m ml.preprocessing.validate_dataset data/raw/fraud-detec
 
 The command prints an aggregate JSON report and returns exit code 0 for a passing archive, 1 for failed quality checks, or 2 for an unreadable archive or schema mismatch. The report also lists time-order and timestamp-representation warnings. To keep a copy, redirect the output to `data/reports/validation.json`. Keep source files in the ignored `backend/data/` directory and avoid sharing raw rows.
 
-Frontend checks, from `frontend/`: `npm run typecheck` checks types and `npm run build` produces a production bundle in `frontend/dist/` (ignored by Git).
+Frontend checks from `frontend/` include `npm test` for dashboard tests. `npm run typecheck` checks types and `npm run build` produces a production bundle in `frontend/dist/` (ignored by Git).
 
 ## Build and deployment
 
-For local use, run the two dev servers described in [Run the website](#run-the-website). `npm run build` creates the static frontend bundle; `npm run preview` serves it for a final check. Container startup (Docker Compose) and CI (GitHub Actions) commands will be added as those components are implemented.
+For local use, run the two dev servers described in [Run the website](#run-the-website). `npm run build` creates the static frontend bundle; `npm run preview` serves it for a final check. See [Docker Compose and CI](../README.md) for the root configuration and [evaluation](docs/evaluation.md) for measured results.
 
 ## Documentation
 

@@ -1,5 +1,7 @@
 """FR-09 analytics, FR-10 model reporting, and FR-10 monitoring (drift and experiments)."""
 
+from typing import Literal
+
 import numpy as np
 from fastapi import APIRouter, HTTPException
 
@@ -11,10 +13,12 @@ MIN_DRIFT_ROWS = 200
 
 
 @router.get("/analytics")
-def analytics(config: Config, db: Db) -> dict:
+def analytics(config: Config, db: Db, model: Model) -> dict:
     report = read_json(config.reports_dir / "analytics.json")
     if report is None:
         raise HTTPException(status_code=404, detail=NOT_BUILT)
+    if model and model.meta.get("card_modulus", 1) > 1:
+        report["population"] += f" · one of {model.meta['card_modulus']} card hash buckets"
     scores = np.array([r[0] for r in db.execute(
         "SELECT score FROM transactions WHERE processed_at IS NOT NULL AND source = 'replay'")], dtype=float)
     counts, edges = np.histogram(scores, bins=20, range=(0, 1))
@@ -38,17 +42,22 @@ def models(config: Config, model: Model) -> dict:
     report = read_json(config.reports_dir / "model_report.json")
     if report is None:
         raise HTTPException(status_code=404, detail=NOT_BUILT)
+    if not model or model.version != report["version"]:
+        raise HTTPException(status_code=503, detail="Active model and evaluation report are inconsistent.")
     return {**report, "active_version": model.version if model else None}
 
 
 @router.get("/monitoring")
-def monitoring(config: Config, db: Db) -> dict:
+def monitoring(config: Config, db: Db, model: Model, source: Literal['replay', 'api'] = 'replay') -> dict:
     reference = read_json(config.models_dir / "drift_reference.json")
     runs = read_json(config.reports_dir / "runs.json") or []
+    version = model.version if model else None
+    if reference and reference.get("version", version) != version:
+        reference = None
     rows = db.execute(
         f"""SELECT {', '.join(['amount AS amt'] + [f for f in DRIFT_FEATURES if f != 'amt'])}, score
-            FROM transactions WHERE processed_at IS NOT NULL AND source = 'replay'
-            ORDER BY processed_at DESC LIMIT 5000""").fetchall()
+            FROM transactions WHERE processed_at IS NOT NULL AND source = ? AND model_version = ?
+            ORDER BY processed_at DESC, id DESC LIMIT 5000""", (source, version)).fetchall()
     drift = None
     if reference and len(rows) >= MIN_DRIFT_ROWS:
         def column(name):
@@ -60,16 +69,18 @@ def monitoring(config: Config, db: Db) -> dict:
         for item in items:
             item["status"] = psi_status(item["psi"])
         drift = {"reference_window": reference["window"],
-                 "current_window": f"Latest {len(rows):,} replayed transactions", "items": items}
+                 "current_window": f"Latest {len(rows):,} {source} transactions", "items": items}
     reviewed = {r[0]: r[1] for r in db.execute(
-        "SELECT disposition, COUNT(*) FROM cases WHERE disposition IS NOT NULL GROUP BY disposition")}
+        """SELECT disposition, COUNT(*) FROM cases c JOIN transactions t ON t.id = c.transaction_id
+           WHERE disposition IS NOT NULL AND t.source = ? AND t.model_version = ? GROUP BY disposition""",
+        (source, version))}
     total_reviewed = sum(reviewed.values())
     return {
-        "drift": drift,
+        "drift": drift, "reference_available": bool(reference and model), "source": source,
         "drift_rows": len(rows),
         "min_drift_rows": MIN_DRIFT_ROWS,
         "drift_method": "Population stability index over reference deciles. < 0.1 stable, 0.1-0.25 moderate, "
-                        "> 0.25 significant.",
+                        ">= 0.25 significant.",
         "confirmed_performance": {
             "reviewed": total_reviewed,
             "fraud": reviewed.get("fraud", 0),

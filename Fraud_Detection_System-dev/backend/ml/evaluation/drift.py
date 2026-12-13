@@ -10,20 +10,25 @@ DRIFT_FEATURES = {
 
 
 def reference_bins(values: np.ndarray, bins: int = 10) -> dict:
-    values = values[~np.isnan(values)]
-    edges = np.unique(np.quantile(values, np.linspace(0, 1, bins + 1)[1:-1]))
-    return {"edges": edges.tolist(), "proportions": _proportions(values, edges).tolist()}
+    observed = values[np.isfinite(values)]
+    edges = np.unique(np.quantile(observed, np.linspace(0, 1, bins + 1)[1:-1])) if observed.size else np.array([])
+    if observed.size and observed.min() == observed.max():
+        edges = np.array([observed[0], np.nextafter(observed[0], np.inf)])
+    return {"edges": edges.tolist(), "missing_bin": True,
+            "proportions": _proportions(values, edges, True).tolist()}
 
 
-def _proportions(values: np.ndarray, edges) -> np.ndarray:
-    counts = np.bincount(np.searchsorted(np.asarray(edges), values, side="right"), minlength=len(edges) + 1)
+def _proportions(values, edges, missing):
+    valid = np.isfinite(values)
+    counts = np.bincount(np.searchsorted(edges, values[valid], side="right"), minlength=len(edges) + 1)
+    if missing:
+        counts = np.append(counts, (~valid).sum())
     return counts / max(counts.sum(), 1)
 
 
 def psi(reference: dict, values: np.ndarray) -> float:
-    values = values[~np.isnan(values)]
     expected = np.clip(np.asarray(reference["proportions"]), 1e-4, None)
-    actual = np.clip(_proportions(values, reference["edges"]), 1e-4, None)
+    actual = np.clip(_proportions(values, reference["edges"], reference.get("missing_bin", False)), 1e-4, None)
     return float(np.sum((actual - expected) * np.log(actual / expected)))
 
 

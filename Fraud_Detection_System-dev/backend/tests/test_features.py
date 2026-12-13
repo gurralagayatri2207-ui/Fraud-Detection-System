@@ -1,5 +1,9 @@
 """FR-03/FR-04: point-in-time features cannot see current or future events or labels."""
 
+import pytest
+from ml.evaluation.drift import psi, reference_bins, psi_status
+from ml.preprocessing.load import validate_events
+from ml.training.train import check_split
 import numpy as np
 import pandas as pd
 
@@ -56,3 +60,31 @@ def test_cost_threshold_balances_alert_cost_against_missed_fraud():
     threshold, cost = cost_threshold(scores, labels, amounts, investigation_cost=10, missed_multiplier=1)
     assert threshold == 0.9
     assert cost == 15
+
+
+def test_all_history_excludes_timestamp_peers():
+    raw = compute_raw_features(history())
+    for feature in ("card_prior_count", "card_mean_amt", "secs_since_last"):
+        assert raw[feature].iloc[2] == raw[feature].iloc[3]
+    with pytest.raises(ValueError):
+        compute_raw_features(history().iloc[::-1])
+
+
+def test_validation_and_split_guardrails():
+    data = history().assign(is_fraud=[0, 1, 0, 1, 0])
+    validate_events(data)
+    for bad in [data.assign(amt=np.inf), data.assign(trans_num="dup"), data.assign(is_fraud=2)]:
+        with pytest.raises(ValueError):
+            validate_events(bad)
+    with pytest.raises(ValueError, match="Overlapping"):
+        check_split(data, dict.fromkeys(["train", "validation", "test"], data.index >= 0))
+
+
+def test_psi_constant_shift_and_missingness():
+    values = np.ones(1000)
+    ref = reference_bins(values)
+    assert psi(ref, values) == 0
+    for changed in [values * 2, values * 0, values * np.nan]:
+        assert psi_status(psi(ref, changed)) == "significant"
+    assert psi_status(0.1) == "moderate"
+    assert psi_status(0.25) == "significant"

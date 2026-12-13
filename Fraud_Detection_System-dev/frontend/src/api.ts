@@ -5,6 +5,7 @@ export type RiskLevel = "low" | "medium" | "elevated" | "high";
 export type FeedStatus = "cleared" | "flagged" | "confirmed_fraud" | "legitimate";
 
 export interface Health {
+  ready: boolean;
   status: string;
   version: string;
   environment: string;
@@ -46,13 +47,15 @@ export interface Transaction {
   state: string | null;
   score: number;
   risk_level: RiskLevel;
-  source: "replay" | "simulated";
+  source: "replay" | "simulated" | "api";
   latency_ms: number;
   case_id: number | null;
   status: FeedStatus;
 }
 
 export interface Overview {
+  source: "api" | "replay";
+  card_modulus: number | null;
   model_version: string | null;
   threshold: number | null;
   processed: { count: number; value: number; queued: number; simulated: number;
@@ -87,12 +90,12 @@ export interface CaseSummary {
   amount: number;
   score: number;
   risk_level: RiskLevel;
-  source: "replay" | "simulated";
+  source: "replay" | "simulated" | "api";
   notes: number;
 }
 
 export interface Contribution { feature: string; label: string; value: string | number | null; contribution: number }
-export interface Explanation { base_value: number; unit: string; contributions: Contribution[] }
+export interface Explanation { reasons: string[]; base_value: number; unit: string; contributions: Contribution[] }
 
 export interface CaseDetail {
   case: { id: number; status: "open" | "resolved"; disposition: "fraud" | "legitimate" | null;
@@ -134,6 +137,8 @@ export interface Metrics {
 }
 
 export interface ModelReport {
+  config?: { card_modulus: number };
+  shap_rows?: number;
   version: string;
   active_version: string | null;
   trained_at: string;
@@ -144,13 +149,17 @@ export interface ModelReport {
   threshold_rule: string;
   partitions: Record<"train" | "validation" | "test", { start: string; end: string; rows: number; fraud: number }>;
   comparison: { name: string; family: string; description: string; fit_seconds: number; validation: Metrics }[];
-  test: Metrics & { pr: { x: number; y: number }[]; roc: { x: number; y: number }[] };
+  test: Metrics & {
+    operating_points?: Pick<Metrics, "threshold" | "precision" | "recall" | "alerts" | "f1">[];
+    errors?: { category: string; rows: number; fp: number; fn: number; missed_amount: number }[];
+    pr: { x: number; y: number }[]; roc: { x: number; y: number }[] };
   feature_importance: { feature: string; label: string; mean_abs_shap: number; gain_share: number }[];
   latency: { p50_ms: number; p95_ms: number; samples: number; conditions: string };
   not_compared: string[];
 }
 
 export interface Monitoring {
+  reference_available: boolean;
   drift: { reference_window: string; current_window: string;
     items: { feature: string; label: string; psi: number; status: "stable" | "moderate" | "significant" }[] } | null;
   drift_rows: number;
@@ -228,7 +237,7 @@ export function patch<T>(path: string, data: unknown): Promise<T> {
 type State<T> = { state: "loading" } | { state: "error"; message: string } | { state: "ready"; data: T };
 type Result<T> = State<T> & { reload: () => void };
 
-/** Fetch an endpoint, optionally re-polling. Keeps the last good data visible while refreshing. */
+/** Fetch an endpoint, optionally re-polling. Surface failed refreshes. */
 export function useApi<T>(path: string, refreshMs?: number): Result<T> {
   const [state, setState] = useState<State<T>>({ state: "loading" });
   const generation = useRef(0);
@@ -238,7 +247,7 @@ export function useApi<T>(path: string, refreshMs?: number): Result<T> {
     request<T>(path)
       .then((data) => current === generation.current && setState({ state: "ready", data }))
       .catch((error: Error) => current === generation.current &&
-        setState((previous) => previous.state === "ready" && refreshMs ? previous : { state: "error", message: error.message }));
+        setState({ state: "error", message: error.message }));
   }, [path, refreshMs]);
 
   useEffect(() => {

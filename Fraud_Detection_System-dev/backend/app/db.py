@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS transactions (
     card_key TEXT,                        -- keyed pseudonym, never the card number
     hour INTEGER, weekday INTEGER, age_years REAL, distance_km REAL, city_pop REAL, gender TEXT,
     secs_since_last REAL, card_prior_count INTEGER, card_mean_amt REAL, count_24h REAL, amt_sum_24h REAL,
-    source TEXT NOT NULL DEFAULT 'replay' CHECK (source IN ('replay', 'simulated')),
+    source TEXT NOT NULL DEFAULT 'replay' CHECK (source IN ('replay', 'simulated', 'api')),
     score REAL, risk_level TEXT, status TEXT,
     processed_at TEXT, latency_ms REAL, model_version TEXT, threshold REAL
 );

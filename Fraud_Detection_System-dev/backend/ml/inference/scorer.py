@@ -1,6 +1,7 @@
 """Load the deployed model and score or explain transactions from raw feature values."""
 
 import json
+from hashlib import file_digest
 from pathlib import Path
 
 import lightgbm as lgb
@@ -20,9 +21,15 @@ DISPLAY_SOURCE = {
 class Scorer:
     def __init__(self, models_dir: Path):
         self.meta = json.loads((models_dir / "model.json").read_text(encoding="utf-8"))
+        if "model_sha256" in self.meta:
+            with (models_dir / "model.txt").open("rb") as file:
+                if file_digest(file, "sha256").hexdigest() != self.meta["model_sha256"]:
+                    raise ValueError("Model checksum mismatch")
         self.booster = lgb.Booster(model_file=str(models_dir / "model.txt"))
         self.spec = self.meta["spec"]
         self.names = feature_names(self.spec)
+        if self.booster.num_feature() != len(self.names) or self.meta.get("feature_names", self.names) != self.names:
+            raise ValueError("Incompatible preprocessing specification")
         self.version: str = self.meta["version"]
         self.threshold: float = self.meta["threshold"]
         self.high_risk_score: float = self.meta["high_risk_score"]
@@ -61,4 +68,6 @@ class Scorer:
                 "contribution": round(contribution, 5),
             })
         items.sort(key=lambda item: -abs(item["contribution"]))
-        return {"base_value": round(float(contributions[-1]), 5), "unit": "log-odds", "contributions": items}
+        reasons = [f"{item['label']} {'raised' if item['contribution'] > 0 else 'lowered'} the score"
+                   for item in items[:3] if item["contribution"]]
+        return {"reasons": reasons, "base_value": round(float(contributions[-1]), 5), "unit": "log-odds", "contributions": items}

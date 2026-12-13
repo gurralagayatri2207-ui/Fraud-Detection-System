@@ -48,6 +48,7 @@ def health(request: Request, config: Config, model: Model) -> dict:
 
     return {
         "status": "ok",
+        "ready": bool(model and database["status"] == "ok"),
         "version": VERSION,
         "environment": config.environment,
         "dependencies": [

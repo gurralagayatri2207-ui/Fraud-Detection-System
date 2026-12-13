@@ -19,7 +19,7 @@ export default function Health() {
           {health.state === "ready" && (
             <>
               <p className="mb-3 text-sm text-slate-600">
-                API version {health.data.version} · environment {health.data.environment}
+                API version {health.data.version} · environment {health.data.environment} · {health.data.ready ? 'Scoring ready' : 'Scoring unavailable'}
               </p>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">

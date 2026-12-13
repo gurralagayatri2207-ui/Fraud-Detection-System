@@ -83,7 +83,7 @@ def _case(db, case_id: int) -> dict:
 def case_detail(case_id: int, db: Db, model: Model, config: Config) -> dict:
     case = _case(db, case_id)
     tx = dict(db.execute("SELECT * FROM transactions WHERE id = ?", (case["transaction_id"],)).fetchone())
-    explanation = model.explain(pd.DataFrame([raw_features(tx)])) if model else None
+    explanation = model.explain(pd.DataFrame([raw_features(tx)])) if model and model.version == tx["model_version"] else None
     reference = read_json(config.models_dir / "drift_reference.json")
     history = []
     if tx["card_key"]:
@@ -91,7 +91,7 @@ def case_detail(case_id: int, db: Db, model: Model, config: Config) -> dict:
             """SELECT t.id, t.event_time, t.merchant, t.category, t.amount, t.score, t.risk_level,
                       CASE WHEN c.disposition IS NOT NULL THEN c.disposition ELSE t.status END AS status
                FROM transactions t LEFT JOIN cases c ON c.transaction_id = t.id
-               WHERE t.card_key = ? AND t.event_time < ? ORDER BY t.event_time DESC LIMIT 15""",
+               WHERE t.processed_at IS NOT NULL AND t.card_key = ? AND t.event_time < ? ORDER BY t.event_time DESC LIMIT 15""",
             (tx["card_key"], tx["event_time"]))]
     transaction = {k: tx[k] for k in ("id", "trans_num", "event_time", "processed_at", "merchant", "category",
                                       "amount", "state", "card_key", "source", "score", "risk_level", "threshold",

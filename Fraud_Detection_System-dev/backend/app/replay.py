@@ -46,7 +46,7 @@ class ReplayWorker:
                     await asyncio.to_thread(self.tick)
                     self.last_error = None
                 except Exception as error:  # keep the worker alive; surface the error in /api/health
-                    self.last_error = f"{type(error).__name__}: {error}"
+                    self.last_error = f"Replay failed ({type(error).__name__}). Check server logs."
                     log.exception("Replay tick failed")
                 await asyncio.sleep(1)
         finally:
