@@ -8,6 +8,66 @@ FraudShield combines transaction scoring, model evaluation, explainability and a
 
 [Results](#model-performance) · [Features](#features) · [Architecture](#system-architecture) · [Quick start](#quick-start) · [Testing](#testing-and-verification) · [Roadmap](#roadmap)
 
+## Application Demo
+
+The sampled replay shows hourly transaction volumes and alerts. Nine of the first 2,255 transactions opened cases for review.
+
+![FraudShield replay overview](docs/screenshots/overview.png)
+
+<details>
+<summary>Live feed and transaction inspection</summary>
+
+Select a transaction to see its score, source and prediction reasons alongside the feed.
+
+![Live feed and transaction inspection](docs/screenshots/transaction-feed.png)
+
+</details>
+
+<details>
+<summary>Case investigation and SHAP contributions</summary>
+
+The case view shows which features raised or lowered the score, alongside card history and analyst notes.
+
+![Case investigation and SHAP contributions](docs/screenshots/case-investigation.png)
+
+</details>
+
+<details>
+<summary>Held-out model performance</summary>
+
+The active model report breaks down precision, recall and errors at the selected threshold.
+
+![Held-out model performance](docs/screenshots/model-performance.png)
+
+</details>
+
+<details>
+<summary>Model comparison on the validation partition</summary>
+
+Eight candidates are compared at their own thresholds. Compact LightGBM was selected for held-out testing.
+
+![Model comparison on the validation partition](docs/screenshots/validation-comparison.png)
+
+</details>
+
+<details>
+<summary>Drift monitoring</summary>
+
+Population Stability Index values compare the latest replay window with the validation sample.
+
+![Drift monitoring](docs/screenshots/drift-monitoring.png)
+
+</details>
+
+<details>
+<summary>Replay controls and manual scoring</summary>
+
+Pause the stream and score a simulated purchase to inspect its risk level and leading factors.
+
+![Replay controls and manual scoring](docs/screenshots/replay-simulator.png)
+
+</details>
+
 ## Model performance
 
 | Metric | Measured result |
