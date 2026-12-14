@@ -1,5 +1,145 @@
 # FraudShield
 
+**Explainable transaction fraud detection and investigation platform**
+
+[![CI](https://github.com/gurralagayatri2207-ui/Fraud-Detection-System/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gurralagayatri2207-ui/Fraud-Detection-System/actions/workflows/ci.yml) ![Python](https://img.shields.io/badge/Python-3.12-3776AB) ![LightGBM](https://img.shields.io/badge/ML-LightGBM-339933) ![FastAPI](https://img.shields.io/badge/FastAPI-009688) ![React](https://img.shields.io/badge/React-61DAFB) ![Docker](https://img.shields.io/badge/Docker-2496ED)
+
+FraudShield combines transaction scoring, model evaluation, explainability and analyst workflows in a locally runnable machine learning application. It uses simulated financial transactions to demonstrate risk-based review rather than automatic payment blocking.
+
+[Results](#model-performance) · [Features](#features) · [Architecture](#system-architecture) · [Quick start](#quick-start) · [Testing](#testing-and-verification) · [Roadmap](#roadmap)
+
+## Model performance
+
+| Metric | Measured result |
+| --- | ---: |
+| Source records validated | 1,852,394 |
+| Records in evaluated sample | 155,899 |
+| Held-out test records | 46,851 |
+| Test ROC-AUC | 0.998717 |
+| Test average precision (PR-AUC) | 0.902745 |
+| Precision at selected threshold | 65.18% |
+| Recall at selected threshold | 89.02% |
+| F1 at selected threshold | 75.26% |
+
+The December 13, 2026 experiment used a deterministic card-hash subset of the simulated Sparkov dataset, chronological partitions and a validation-selected cost threshold. These are sample results, not full-population or live financial performance.
+
+| Validation candidate | Average precision |
+| --- | ---: |
+| Compact LightGBM (selected) | 0.9477 |
+| Weighted LightGBM | 0.9395 |
+| LightGBM | 0.9392 |
+| Weighted random forest | 0.9008 |
+| Weighted decision tree | 0.6249 |
+| Weighted logistic regression | 0.3432 |
+| Isolation forest | 0.2153 |
+| Prior baseline | 0.0038 |
+
+Full methodology, confusion counts, limitations and error analysis: [evaluation report](Fraud_Detection_System-dev/docs/evaluation.md).
+
+## Features
+
+| Capability | Implementation |
+| --- | --- |
+| Fraud scoring | LightGBM, single and batch prediction APIs |
+| Feature engineering | Transaction history, time, amount and merchant features |
+| Explainability | Grouped TreeSHAP contributions and investigation reasons |
+| Analyst workflow | Risk filters, cases, notes and review decisions |
+| Transaction replay | Configurable local replay and manual scoring |
+| Monitoring | Population Stability Index, model versions and latency |
+| Access control | Administrator, analyst and viewer roles |
+
+## System architecture
+
+```mermaid
+flowchart LR
+    DATA[Simulated transaction dataset] --> VALID[Validation]
+    VALID --> FEAT[Chronological feature engineering]
+    FEAT --> TRAIN[Model comparison and training]
+    TRAIN --> MODEL[Versioned LightGBM artifacts]
+    REPLAY[Replay / API inputs] --> API[FastAPI scoring]
+    MODEL --> API
+    API --> EXPLAIN[TreeSHAP explanations]
+    API --> DB[(SQLite)]
+    DB --> UI[React analyst dashboard]
+    EXPLAIN --> UI
+    DB --> MON[PSI and operational monitoring]
+    MON --> UI
+```
+
+## Technology stack
+
+| Layer | Technologies |
+| --- | --- |
+| Machine learning | Python 3.12, LightGBM, scikit-learn, pandas, SHAP |
+| Backend | FastAPI, SQLite |
+| Frontend | React, TypeScript, Vite |
+| Delivery | uv, npm, Docker Compose, Nginx, GitHub Actions |
+| Testing | pytest, frontend tests and container builds |
+
+## Engineering highlights
+
+- Train-only feature fitting and chronological evaluation to reduce leakage.
+- Validation-selected thresholds with explicit alert and missed-fraud costs.
+- Version-aware explanations and drift monitoring with missing-value bins.
+- Authenticated prediction and case APIs, with analyst decisions separate from model scores.
+- Reproducible locked dependencies and offline versioned model artifacts.
+
+## Quick start
+
+Install uv and Node 24. Download the original [simulated fraud dataset](https://www.kaggle.com/datasets/kartik2112/fraud-detection). From the repository root, follow the expanded setup guide below to validate the ZIP and build the model and replay database.
+
+Once the data and model are prepared, start the API and frontend in separate terminals:
+
+```sh
+cd Fraud_Detection_System-dev/backend
+uv run --locked python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+```sh
+cd Fraud_Detection_System-dev/frontend
+npm ci
+npm run dev
+```
+
+Open [dashboard](http://localhost:5173) and create the first local administrator. API schema: [Swagger UI](http://localhost:8000/docs).
+
+## Repository structure
+
+```text
+Fraud-Detection-System/
+├── Fraud_Detection_System-dev/
+│   ├── backend/     # API, ML, scripts and tests
+│   ├── frontend/    # React analyst application
+│   ├── docs/        # Evaluation, architecture and decisions
+│   └── infrastructure/
+├── .github/workflows/
+├── Dockerfile
+└── Docker Compose configuration
+```
+
+## Testing and verification
+
+Backend pytest, frontend tests/build and container builds run through [GitHub Actions](https://github.com/gurralagayatri2207-ui/Fraud-Detection-System/actions). Model smoke tests require prepared local artifacts; CI does not download the full dataset.
+
+## Roadmap
+
+- [x] Local scoring, replay, explainability, monitoring and case workflows
+- [x] Chronological model evaluation on the documented sample
+- [ ] Full-population training and future-window/new-card evaluation
+- [ ] Calibration, fairness review and distributed load testing
+- [ ] Kafka/Redis integration, external experiment tracking and production deployment
+
+The current implementation uses a single API worker and SQLite; Kafka, Redis and MLflow server are not integrated.
+
+## Documentation
+
+[Application guide](Fraud_Detection_System-dev/README.md) · [Architecture](Fraud_Detection_System-dev/docs/architecture.md) · [Evaluation](Fraud_Detection_System-dev/docs/evaluation.md) · [Roadmap](Fraud_Detection_System-dev/docs/roadmap.md)
+
+## Detailed setup and API reference
+
+<details>
+<summary>Expand original installation, dataset preparation, Docker and API operations guide</summary>
+
 Local fraud scoring and investigation with Python 3.12, LightGBM, FastAPI, SQLite and React. The [audit and measured results](Fraud_Detection_System-dev/docs/evaluation.md) describe the December 2026 sample run. The [application guide](Fraud_Detection_System-dev/README.md) covers analyst workflows, accounts and project structure.
 
 ## Start locally
@@ -82,3 +222,5 @@ Run `uv run --locked python -m pytest -q` in backend and `npm test` plus `npm ru
 Model artifacts and their preprocessing specification live under backend/data/models. Each run snapshots the booster, metadata, drift bins and report under versions/{version}. Reports and runs.json provide local experiment tracking. To restore a compatible snapshot offline, back up data, copy its three model files into models and its model_report.json into reports. Use matching analytics and replay data from the same build. Restart and run the smoke check. Model loading checks the saved checksum and feature layout for new artifacts.
 
 PSI compares validation deciles with up to 5,000 recent scores per source after 200 observations. Missing values have a separate bin. A PSI of 0.10 warrants review and 0.25 warrants investigation. Check upstream schema and population changes, then compare later labeled outcomes before retraining. Reviewed-case precision is subject to selection bias. No production service or automated retraining is configured.
+
+</details>
